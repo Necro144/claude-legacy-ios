@@ -7,7 +7,7 @@ on:
 
 jobs:
   test:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -50,6 +50,14 @@ jobs:
             SIMCTL_CHILD_TEST_JS_FILE="$GITHUB_WORKSPACE/test/noop.js" SIMCTL_CHILD_TEST_JS2_FILE="$GITHUB_WORKSPACE/test/report-site.js" \
             SIMCTL_CHILD_TEST_OUT="$GITHUB_WORKSPACE/out/$1.txt" xcrun simctl launch "$UDID" "$B"
           }
+          xcrun simctl terminate "$UDID" "$B" || true
+          SIMCTL_CHILD_TEST_URL=http://127.0.0.1:8765/longchat.html SIMCTL_CHILD_TEST_TAB=0 SIMCTL_CHILD_TEST_WAIT=40 \
+          SIMCTL_CHILD_TEST_JS_FILE="$GITHUB_WORKSPACE/test/scroll-start.js" SIMCTL_CHILD_TEST_JS2_FILE="$GITHUB_WORKSPACE/test/scroll-report.js" \
+          SIMCTL_CHILD_TEST_OUT="$GITHUB_WORKSPACE/out/longchat.txt" xcrun simctl launch "$UDID" "$B"
+          sleep 12; shoot 0a-longchat-bottom
+          sleep 12; shoot 0b-longchat-scrolling
+          sleep 22; shoot 0c-longchat-top
+          echo "===== longchat"; cat out/longchat.txt || echo none
           launch login http://127.0.0.1:8765/login.html 0
           sleep 5;  shoot 1-login-popup
           sleep 14; shoot 2-login-done

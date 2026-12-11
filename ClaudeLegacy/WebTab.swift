@@ -21,6 +21,9 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     @Published var blankNote: String?
     @Published var crashed = false
     private var crashTimes: [Date] = []
+    private var quietReloads: [Date] = []
+    /// When the page last finished loading; nil while a (re)load is under way.
+    private var loadedAt: Date?
     private var bag = Set<AnyCancellable>()
     private var downloadFiles: [ObjectIdentifier: URL] = [:]
     private var probeToken = 0
@@ -127,6 +130,7 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     @objc private func pulled() { reload() }
 
     func home() {
+        loadedAt = nil
         failed = false
         crashed = false
         blankNote = nil
@@ -136,6 +140,7 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     }
 
     func reload() {
+        loadedAt = nil
         failed = false
         crashed = false
         blankNote = nil
@@ -196,6 +201,7 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard isMain(webView) else { return }
+        loadedAt = Date()
         done(failure: false)
         scheduleProbes(for: webView)
         runTestScripts()
@@ -284,21 +290,30 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
     // When a page crashes the same way every time it opens (a reply that crashes the page on this iPhone),
     // reloading it right away only crashes it again, which made the screen flash black and reload forever.
-    // So reload once, and if it dies again within a minute, stop and let the user choose.
+    // So a crash soon after the page loaded counts toward that loop: reload once, and if it dies again
+    // within a minute, stop and let the user choose. A crash after the page has been in use for a while
+    // (scrolling far up a long chat used up its memory) is not a loop: just reload quietly.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard isMain(webView) else { return }
         let now = Date()
-        crashTimes = crashTimes.filter { now.timeIntervalSince($0) < 60 } + [now]
+        let onPage = loadedAt.map { now.timeIntervalSince($0) }
+        let early = onPage == nil || onPage! < 20
         probeToken += 1
         loading = false
         blankNote = nil
         webView.scrollView.refreshControl?.endRefreshing()
         let address = webView.url?.absoluteString ?? "?"
-        if crashTimes.count >= 2 {
-            ErrorLog.shared.add("the page process stopped again at \(address); not reloading, to avoid a loop")
+        let when = onPage.map { "after \(Int($0)) s on the page" } ?? "while loading"
+        if early {
+            crashTimes = crashTimes.filter { now.timeIntervalSince($0) < 60 } + [now]
+        } else {
+            quietReloads = quietReloads.filter { now.timeIntervalSince($0) < 600 } + [now]
+        }
+        if (early && crashTimes.count >= 2) || quietReloads.count > 5 {
+            ErrorLog.shared.add("the page process stopped again at \(address) \(when); not reloading, to avoid a loop")
             crashed = true
         } else {
-            ErrorLog.shared.add("the page process stopped at \(address); reloading")
+            ErrorLog.shared.add("the page process stopped at \(address) \(when); reloading")
             reload()
         }
     }

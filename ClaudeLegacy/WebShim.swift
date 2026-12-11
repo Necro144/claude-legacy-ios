@@ -270,6 +270,93 @@ enum WebShim {
             if (++fullChecks >= 10) { clearInterval(fullTimer); setInterval(hideOverlays, 15000); }
           }, 2000);
 
+          // Memory saver for long chats. On iOS 16 every message stays drawn after it scrolls away, and each code
+          // block keeps its own scroll layer, so scrolling up through a long chat used up the page's memory and iOS
+          // closed it. Messages far above or below the screen are now emptied (their children hidden) while keeping
+          // their exact height, so the scroll position never jumps; they are drawn again well before they come back.
+          try {
+            if (window.IntersectionObserver && !window.__noSaver) {
+              var saverCss = document.createElement('style');
+              saverCss.textContent = '[data-cl-off]{box-sizing:border-box!important;height:var(--cl-h)!important;min-height:var(--cl-h)!important;overflow:hidden!important}' +
+                '[data-cl-off]>*{display:none!important}';
+              (document.head || document.documentElement).appendChild(saverCss);
+              var saver = window.__clSaver = { list: null, io: null, mo: null, off: 0, found: 0 };
+              var scrollOf = function (el) {
+                for (var p = el; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+                  var oy = getComputedStyle(p).overflowY;
+                  if ((oy === 'auto' || oy === 'scroll') && p.scrollHeight > p.clientHeight + 200) return p;
+                }
+                return null;
+              };
+              var findList = function () {
+                var vh = window.innerHeight || 600;
+                var start = document.elementFromPoint((window.innerWidth || 300) / 2, vh / 2);
+                if (!start) return null;
+                var scroller = scrollOf(start);
+                var top = scroller || document.body, best = null;
+                for (var p = start.parentElement; p && p !== top && p !== document.documentElement; p = p.parentElement) {
+                  if (p.childElementCount >= 4 && p.offsetHeight > vh * 1.5) {
+                    // a chat list: its children are stacked one under the other and fill it
+                    var sum = 0;
+                    for (var c = p.firstElementChild; c; c = c.nextElementSibling) sum += c.offsetHeight;
+                    if (sum >= p.offsetHeight * 0.8 && sum <= p.offsetHeight * 1.2) best = p;   // keep the highest such list
+                  }
+                }
+                return best ? { list: best, scroller: scroller } : null;
+              };
+              var turnOn = function (el) {
+                if (el.hasAttribute('data-cl-off')) return;
+                var h = el.offsetHeight;
+                if (!h) return;
+                var kids = el.parentElement ? el.parentElement.children : null;
+                // never empty the last few messages (the one being written and the newest replies)
+                if (kids && Array.prototype.indexOf.call(kids, el) >= kids.length - 4) return;
+                el.style.setProperty('--cl-h', h + 'px');
+                el.setAttribute('data-cl-off', '');
+                saver.off++;
+              };
+              var turnOff = function (el) {
+                if (!el.hasAttribute('data-cl-off')) return;
+                el.removeAttribute('data-cl-off');
+                el.style.removeProperty('--cl-h');
+                saver.off--;
+              };
+              var watchAll = function () {
+                if (!saver.list) return;
+                if (saver.io) saver.io.disconnect();
+                var kids = saver.list.children;
+                for (var i = 0; i < kids.length; i++) turnOff(kids[i]);
+                saver.off = 0;
+                saver.io = new IntersectionObserver(function (entries) {
+                  entries.forEach(function (e) { if (e.isIntersecting) turnOff(e.target); else turnOn(e.target); });
+                }, { root: saver.scroller || null, rootMargin: '2500px 0px 2500px 0px' });
+                for (var j = 0; j < kids.length; j++) saver.io.observe(kids[j]);
+              };
+              var connect = function () {
+                if (saver.list && saver.list.isConnected) return;
+                if (saver.io) { saver.io.disconnect(); saver.io = null; }
+                if (saver.mo) { saver.mo.disconnect(); saver.mo = null; }
+                saver.list = null; saver.off = 0;
+                var f = findList();
+                if (!f) return;
+                saver.list = f.list; saver.scroller = f.scroller; saver.found++;
+                saver.mo = new MutationObserver(function (recs) {
+                  recs.forEach(function (r) {
+                    for (var i = 0; i < r.addedNodes.length; i++) if (r.addedNodes[i].nodeType === 1 && saver.io) saver.io.observe(r.addedNodes[i]);
+                  });
+                });
+                saver.mo.observe(saver.list, { childList: true });
+                watchAll();
+              };
+              setInterval(connect, 3000);
+              var resizeTimer = null;
+              window.addEventListener('resize', function () {
+                clearTimeout(resizeTimer);
+                resizeTimer = setTimeout(watchAll, 500);   // heights change with the width: measure again
+              });
+            }
+          } catch (e) { post('saver: ' + e); }
+
           var oldError = console.error;
           console.error = function () {
             post('console: ' + Array.prototype.slice.call(arguments).join(' ').slice(0, 300));

@@ -1,0 +1,26 @@
+<!doctype html>
+<html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>long chat</title>
+<style>
+  html, body { margin: 0; height: 100%; color: #ddd; font: 15px -apple-system, sans-serif; }
+  #app { display: flex; flex-direction: column; height: 100%; }
+  header { height: 44px; flex: none; }
+  #scroll { flex: 1; overflow-y: auto; }
+  #list > div { padding: 12px 16px; border-bottom: 1px solid #222; }
+  pre { overflow-x: auto; background: #111; padding: 8px; }
+  footer { height: 60px; flex: none; }
+</style></head>
+<body><div id="app"><header>Long chat test</header>
+<div id="scroll"><div id="wrap"><div id="list"></div></div></div>
+<footer>composer</footer></div>
+<script>
+  var list = document.getElementById('list'), html = '';
+  for (var i = 0; i < 300; i++) {
+    html += '<div class="msg" id="m' + i + '"><p>Message ' + i + ': ' + 'words '.repeat(40 + (i % 7) * 20) + '</p>' +
+      '<pre><code>' + ('function f' + i + '() { return "' + 'x'.repeat(200) + '"; }\n').repeat(6) + '</code></pre></div>';
+  }
+  list.innerHTML = html;
+  var s = document.getElementById('scroll');
+  s.scrollTop = s.scrollHeight;
+  window.__before = { scrollHeight: s.scrollHeight };
+</script></body></html>
