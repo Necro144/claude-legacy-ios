@@ -120,12 +120,21 @@ final class ChatStore: ObservableObject {
         }
         do {
             let request = try Provider.request(config, history: history)
-            let (bytes, response) = try await URLSession.shared.bytes(for: request)
-            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-            if http.statusCode != 200 {
+            var attempt = 0
+            var bytes: URLSession.AsyncBytes
+            while true {
+                attempt += 1
+                let (b, response) = try await URLSession.shared.bytes(for: request)
+                guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                if http.statusCode == 200 { bytes = b; break }
                 var raw = ""
-                for try await line in bytes.lines { raw += line }
-                error = "Error \(http.statusCode): \(Provider.apiMessage(raw))"
+                for try await line in b.lines { raw += line }
+                // busy or overloaded: wait and try again by itself, up to 3 times
+                if Provider.shouldRetry(http.statusCode) && attempt < 4 {
+                    try await Task.sleep(nanoseconds: UInt64(attempt * 3) * 1_000_000_000)
+                    continue
+                }
+                error = Provider.friendly(http.statusCode, raw)
                 return
             }
             for try await line in bytes.lines {
@@ -137,7 +146,8 @@ final class ChatStore: ObservableObject {
                         if !c.messages.isEmpty { c.messages[c.messages.count - 1].text += piece }
                     }
                 case .error(let message):
-                    error = message
+                    error = message.lowercased().contains("overloaded")
+                        ? "Claude is overloaded right now. Try again in a moment." : message
                 case .done:
                     return
                 case .skip:
@@ -146,7 +156,11 @@ final class ChatStore: ObservableObject {
             }
         } catch {
             if Task.isCancelled { return }
-            self.error = error.localizedDescription
+            if (error as? URLError)?.code == .timedOut {
+                self.error = "No answer in time. Check the internet connection, or pick a faster model in Settings."
+            } else {
+                self.error = error.localizedDescription
+            }
         }
     }
 }

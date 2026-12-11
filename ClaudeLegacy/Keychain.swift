@@ -19,10 +19,12 @@ enum Keychain {
         guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess,
               let data = out as? Data,
               let text = String(data: data, encoding: .utf8) else { return "" }
-        return text
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    static func save(_ value: String) {
+    static func save(_ raw: String) {
+        // a pasted key often brings a space or line break with it, which the server refuses (401)
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         SecItemDelete(base as CFDictionary)
         guard !value.isEmpty else { return }
         var item = base

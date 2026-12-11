@@ -21,8 +21,13 @@ enum WebShim {
         let noHide = ProcessInfo.processInfo.environment["TEST_NOHIDE"] != nil ? "window.__noHide = true;" : ""
         return noHide + #"""
         (function () {
+          var posted = 0, postedSince = Date.now();
           function post(msg) {
-            try { window.webkit.messageHandlers.jsError.postMessage(String(msg)); } catch (e) {}
+            // at most 20 notes a minute, so a page that logs errors in a loop can't flood the app
+            var now = Date.now();
+            if (now - postedSince > 60000) { posted = 0; postedSince = now; }
+            if (++posted > 20) return;
+            try { window.webkit.messageHandlers.jsError.postMessage(String(msg).slice(0, 500)); } catch (e) {}
           }
           try {
             if (!Promise.withResolvers) {
@@ -196,12 +201,19 @@ enum WebShim {
               el.removeAttribute('data-scroll-locked');
             });
           }
-          function hideOverlays() {
+          // Scans only the given part of the page (new pieces), never the whole chat on every change:
+          // walking every line of a long chat several times a second while a reply streams in made
+          // iOS 16 close the page for using too much memory and CPU.
+          function hideOverlays(root) {
             try {
               if (window.__noHide || !document.body) return;
-              var w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
-              var n, hidAny = false;
+              root = root || document.body;
+              if (root.nodeType === 3) root = root.parentElement;
+              if (!root || root.nodeType !== 1) return;
+              var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+              var n, hidAny = false, seen = 0;
               while ((n = w.nextNode())) {
+                if (++seen > 4000) break;
                 var t = n.nodeValue || '';
                 if (!t || t.length > 400) continue;
                 var el = n.parentElement;
@@ -233,10 +245,30 @@ enum WebShim {
               if (hidAny) unlock();
             } catch (e) {}
           }
-          var hideTimer = null;
-          function scheduleHide() { if (hideTimer) return; hideTimer = setTimeout(function () { hideTimer = null; hideOverlays(); }, 250); }
+          var hideTimer = null, pending = [];
+          function scheduleHide(records) {
+            for (var i = 0; i < records.length && pending.length < 60; i++) {
+              var added = records[i].addedNodes;
+              for (var j = 0; j < added.length && pending.length < 60; j++) {
+                var a = added[j];
+                // skip single words typed into a streaming reply; pop-ups arrive as elements
+                if (a.nodeType === 1) pending.push(a);
+              }
+            }
+            if (hideTimer || !pending.length) return;
+            hideTimer = setTimeout(function () {
+              hideTimer = null;
+              var list = pending; pending = [];
+              for (var k = 0; k < list.length; k++) if (list[k].isConnected) hideOverlays(list[k]);
+            }, 400);
+          }
           try { new MutationObserver(scheduleHide).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) {}
-          setInterval(hideOverlays, 1500);
+          // Full checks every 2 s while the page starts, then only every 15 s.
+          var fullChecks = 0;
+          var fullTimer = setInterval(function () {
+            hideOverlays();
+            if (++fullChecks >= 10) { clearInterval(fullTimer); setInterval(hideOverlays, 15000); }
+          }, 2000);
 
           var oldError = console.error;
           console.error = function () {

@@ -110,7 +110,7 @@ struct ChatTab: View {
     @FocusState private var focused: Bool
 
     private var config: ChatConfig {
-        ChatConfig(key: store.apiKey, model: model, system: system, temperature: temperature, maxTokens: maxTokens)
+        ChatConfig(key: store.apiKey, model: Provider.currentModel(model), system: system, temperature: temperature, maxTokens: maxTokens)
     }
 
     var body: some View {
